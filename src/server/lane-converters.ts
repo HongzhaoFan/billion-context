@@ -793,6 +793,12 @@ const responsesAdapter: WireLaneAdapter = {
             // stay per-delta. Resolved here in the adapter from the route's declared
             // compressProtocol so the spine never names a protocol (#9461).
             responsesTextProtocol: FORCE_TEXT_PROTOCOL || resolveCompressProtocol(a.opts.routes, a.upstreamOrigin) === "marker",
+            // #9443: surface the wire projection toCore computed (carried on
+            // laneState) onto Prepared so the responses preflight meter, the
+            // image-reserve measure, and pickAdapter can read it. After #9174
+            // deleted the only assigner, image-bearing responses turns lost
+            // their foldability evidence and preflight 413'd them (#857-C).
+            responsesProjection: (a.laneState as ResponsesLaneState | undefined)?.projection,
         };
     },
 };
@@ -883,6 +889,18 @@ export function prepareResponsesCompact(
         // #8949: codex is idless — the forged handoff must carry server-issued
         // r<rid> identity before the ARMED kernel (egressPlaneOn) sees it.
         const stampedMsgs = stampEgressRids(getStore()?.egressOpLogStore(), session.id, projection.msgs, undefined);
+        // #9493: flow the stamped r<rid> ids back into the projection in place
+        // (the stamp is a positional 1:1 map over projection.msgs) — the same
+        // sync lane-run does for the main path. Without it the projection keeps
+        // the codec's "" markers while the kernel output carries r<rid>, so the
+        // patchResponsesInput below reconciles projection↔core BY ID, every entry
+        // misses, and the forged handoff re-sends each client message (image
+        // copies amplified — worse than the duplication being removed). Id-only,
+        // in place; stampedMsgs are the objects the kernel mutates, so identity
+        // must not leak between the two views.
+        for (let i = 0; i < projection.msgs.length && i < stampedMsgs.length; i++) {
+            if (projection.msgs[i]!.id !== stampedMsgs[i]!.id) projection.msgs[i]!.id = stampedMsgs[i]!.id;
+        }
         const turn = core.processTurn({ messages: stampedMsgs, state: session.state, config: compactConfig, tokenCount: usageGradeInputBaseline(session), renderTags: knobRenderNone() ? "none" : "text-only" });
         session.state = turn.state;
         // Re-judge the gate on the REAL fold size (#332: pre-flight count is a
