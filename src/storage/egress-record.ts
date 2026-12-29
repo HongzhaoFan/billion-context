@@ -170,33 +170,6 @@ const EGRESS_COMPRESS_LOGGED = new Set<string>();
 // ledger (flow is append-only, the block snapshot keeps the content).
 const EGRESS_CARRIER_LOGGED = new Set<string>();
 
-/** Volatile sidecar fields dropped by the h_ twin check (the record JSON's
- *  `id` plus the fields the kernel re-stamps per request — none of them is
- *  message content). */
-const EGRESS_SIDEKEY_DROP = new Set(["id", "wireIndex", "ts", "ledgerSeq"]);
-function egressStableStringify(v: unknown): string {
-    if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "null";
-    if (Array.isArray(v)) return `[${v.map(egressStableStringify).join(",")}]`;
-    const rec = v as Record<string, unknown>;
-    return `{${Object.keys(rec).sort().map((k) => `${JSON.stringify(k)}:${egressStableStringify(rec[k])}`).join(",")}}`;
-}
-/** Canonical content key for the h_ twin check: parse the record JSON, drop
- *  the volatile id/sidecar fields, stable-stringify. Non-object bytes (the
- *  system row is raw text) have no key — they can never be an incident twin.
- *  Returns undefined when the bytes are not a parseable object record. */
-function egressContentKey(bytes: string): string | undefined {
-    if (typeof bytes !== "string" || bytes.length === 0 || bytes.charCodeAt(0) !== 123 /* '{' */) return undefined;
-    let obj: unknown;
-    try {
-        obj = JSON.parse(bytes);
-    } catch {
-        return undefined;
-    }
-    if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return undefined;
-    const rec = obj as Record<string, unknown>;
-    for (const k of EGRESS_SIDEKEY_DROP) delete rec[k];
-    return egressStableStringify(rec);
-}
 function assertEgressOpsInvariants(
     sessionId: string,
     prev: EgressViewRow[],
